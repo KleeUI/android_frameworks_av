@@ -1238,6 +1238,10 @@ binder::Status CameraDeviceClient::createStreamLocked(
     bool isShared = outputConfiguration.isShared();
     const std::string &physicalCameraId = outputConfiguration.getPhysicalCameraId();
     bool deferredConsumerOnly = deferredConsumer && numSurfaces == 0;
+    const std::string clientPackage = getPackageName();
+    const bool allowVendorQcfaJpeg = !mSharedMode && !isShared && !deferredConsumer &&
+            numSurfaces == 1 && physicalCameraId.empty() &&
+            (clientPackage == "org.kleeui.camera" || clientPackage == "org.kleeui.cameraprobe");
     int multiResMode  = outputConfiguration.getMultiResMode();
     int64_t dynamicRangeProfile = outputConfiguration.getDynamicRangeProfile();
     int64_t streamUseCase = outputConfiguration.getStreamUseCase();
@@ -1302,7 +1306,7 @@ binder::Status CameraDeviceClient::createStreamLocked(
                 flagtools::convertParcelableSurfaceTypeToSurface(surface), mCameraIdStr,
                 mDevice->info(), mDevice->infoPhysical(physicalCameraId), sensorPixelModesUsed,
                 dynamicRangeProfile, streamUseCase, timestampBase, mirrorMode, colorSpace,
-                /*respectSurfaceSize*/false, multiResMode);
+                /*respectSurfaceSize*/false, multiResMode, allowVendorQcfaJpeg);
 
         if (!res.isOk())
             return res;

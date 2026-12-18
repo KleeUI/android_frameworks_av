@@ -448,6 +448,11 @@ nsecs_t Camera3Device::getMonoToBoottimeOffset() {
 
 ssize_t Camera3Device::getJpegBufferSize(const CameraMetadata &info, uint32_t width,
         uint32_t height) const {
+    return getJpegBufferSize(info, width, height, /*logicalJfifStream*/false);
+}
+
+ssize_t Camera3Device::getJpegBufferSize(const CameraMetadata &info, uint32_t width,
+        uint32_t height, bool logicalJfifStream) const {
     // Get max jpeg size (area-wise) for default sensor pixel mode
     camera3::Size maxDefaultJpegResolution =
             SessionConfigurationUtils::getMaxJpegResolution(info,
@@ -478,6 +483,17 @@ ssize_t Camera3Device::getJpegBufferSize(const CameraMetadata &info, uint32_t wi
         return BAD_VALUE;
     }
     maxJpegBufferSize = jpegBufMaxSize.data.i32[0];
+
+    // This HAL lists the full-resolution JPEG only in the vendor QCFA map.
+    if (logicalJfifStream && uhrMaxJpegResolution.width == 0 &&
+            SessionConfigurationUtils::isCupidQcfaJpegSize(mId, width, height, info) &&
+            width * height > maxDefaultJpegResolution.width * maxDefaultJpegResolution.height) {
+        const ssize_t qcfaBufferSize = SessionConfigurationUtils::getUHRMaxJpegBufferSize(
+                camera3::Size(width, height), maxDefaultJpegResolution, maxJpegBufferSize);
+        ALOGI("%s: Camera %s: Vendor QCFA JPEG buffer size %zd for %ux%u",
+                __FUNCTION__, mId.c_str(), qcfaBufferSize, width, height);
+        return qcfaBufferSize;
+    }
 
     camera3::Size chosenMaxJpegResolution = maxDefaultJpegResolution;
     if (useMaxSensorPixelModeThreshold) {
@@ -1183,7 +1199,8 @@ status_t Camera3Device::createStream(const std::vector<SurfaceHolder>& consumers
         } else if (dataSpace == static_cast<android_dataspace>(HAL_DATASPACE_JPEG_APP_SEGMENTS)) {
             blobBufferSize = width * height;
         } else {
-            blobBufferSize = getJpegBufferSize(infoPhysical(physicalCameraId), width, height);
+            blobBufferSize = getJpegBufferSize(infoPhysical(physicalCameraId), width, height,
+                    physicalCameraId.empty() && dataSpace == HAL_DATASPACE_V0_JFIF);
             if (blobBufferSize <= 0) {
                 SET_ERR_L(CAMERA_SERVICE_INTERNAL_ERROR,
                 "Invalid jpeg buffer size %zd", blobBufferSize);
@@ -2688,7 +2705,9 @@ status_t Camera3Device::configureStreamsLocked(int operatingMode,
                          aidl::android::hardware::graphics::common::Dataspace::JPEG_R))) {
                 bufferSizes[k] = static_cast<uint32_t>(
                         getJpegBufferSize(infoPhysical(outputStream->physical_camera_id),
-                                outputStream->width, outputStream->height));
+                                outputStream->width, outputStream->height,
+                                outputStream->physical_camera_id.empty() &&
+                                        outputStream->data_space == HAL_DATASPACE_V0_JFIF));
             } else if (outputStream->data_space ==
                     static_cast<android_dataspace>(HAL_DATASPACE_JPEG_APP_SEGMENTS)) {
                 bufferSizes[k] = outputStream->width * outputStream->height;

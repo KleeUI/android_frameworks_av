@@ -93,6 +93,9 @@ camera3::Size getMaxJpegResolution(const CameraMetadata &metadata,
 size_t getUHRMaxJpegBufferSize(camera3::Size uhrMaxJpegSize,
         camera3::Size defaultMaxJpegSize, size_t defaultMaxJpegBufferSize);
 
+bool isCupidQcfaJpegSize(const std::string& logicalCameraId, uint32_t width, uint32_t height,
+        const CameraMetadata& staticInfo);
+
 int64_t euclidDistSquare(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 
 // Find the closest dimensions for a given format in available stream configurations with
@@ -114,7 +117,8 @@ binder::Status createConfiguredSurface(
         const CameraMetadata &physicalCameraMetadata,
         const std::vector<int32_t> &sensorPixelModesUsed,  int64_t dynamicRangeProfile,
         int64_t streamUseCase, int timestampBase, int mirrorMode,
-        int32_t colorSpace, bool respectSurfaceSize, int32_t multiResMode);
+        int32_t colorSpace, bool respectSurfaceSize, int32_t multiResMode,
+        bool allowVendorQcfaJpeg = false);
 
 //check if format is 10-bit output compatible
 bool is10bitCompatibleFormat(int32_t format, android_dataspace_t dataSpace);

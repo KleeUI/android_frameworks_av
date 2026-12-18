@@ -431,6 +431,8 @@ class Camera3Device :
     status_t injectSessionParams(const CameraMetadata& sessionParams);
 
   protected:
+    ssize_t getJpegBufferSize(const CameraMetadata &info, uint32_t width,
+            uint32_t height, bool logicalJfifStream) const;
     status_t disconnectImpl();
     static status_t removeFwkOnlyKeys(CameraMetadata *request);
 

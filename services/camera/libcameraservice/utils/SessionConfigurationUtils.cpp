@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+#include <cstring>
 #include <cutils/properties.h>
 
 #include "SessionConfigurationUtils.h"
 #include <android/data_space.h>
 #include <camera/StringUtils.h>
+#include <camera/VendorTagDescriptor.h>
 #include <gui/Flags.h>  // remove with WB_LIBCAMERASERVICE_WITH_DEPENDENCIES
 #include <ui/PublicFormat.h>
 #include "../CameraService.h"
@@ -489,6 +491,73 @@ bool isStreamUseCaseSupported(int64_t streamUseCase,
     return false;
 }
 
+// The Cupid HAL publishes the full-resolution JPEG in its QCFA vendor table.
+bool isCupidQcfaJpegSize(const std::string& logicalCameraId, uint32_t width, uint32_t height,
+        const CameraMetadata& staticInfo) {
+    constexpr int32_t kQcfaWidth = 8192;
+    constexpr int32_t kQcfaHeight = 6144;
+    if (logicalCameraId != "0" || width != kQcfaWidth || height != kQcfaHeight) {
+        return false;
+    }
+
+    char device[PROPERTY_VALUE_MAX];
+    if (property_get("ro.product.device", device, "") == 0 ||
+            std::strcmp(device, "cupid") != 0) {
+        return false;
+    }
+
+    const sp<VendorTagDescriptorCache> cache = VendorTagDescriptorCache::getGlobalVendorTagCache();
+    sp<VendorTagDescriptor> descriptor;
+    if (cache == nullptr ||
+            cache->getVendorTagDescriptor(staticInfo.getVendorId(), &descriptor) != OK ||
+            descriptor == nullptr) {
+        return false;
+    }
+
+    uint32_t dimensionsTag = 0;
+    uint32_t streamsTag = 0;
+    if (CameraMetadata::getTagFromName("org.codeaurora.qcamera3.quadra_cfa.qcfa_dimension",
+            descriptor.get(), &dimensionsTag) != OK ||
+            CameraMetadata::getTagFromName(
+                    "org.codeaurora.qcamera3.quadra_cfa.availableStreamConfigurations",
+                    descriptor.get(), &streamsTag) != OK) {
+        return false;
+    }
+
+    const auto dimensions = staticInfo.find(dimensionsTag);
+    if (dimensions.count != 2 || dimensions.type != TYPE_INT32 ||
+            dimensions.data.i32[0] != kQcfaWidth || dimensions.data.i32[1] != kQcfaHeight) {
+        return false;
+    }
+
+    constexpr size_t kStreamConfigurationSize = 4;
+    const auto streams = staticInfo.find(streamsTag);
+    if (streams.count == 0 || streams.count % kStreamConfigurationSize != 0 ||
+            streams.type != TYPE_INT32) {
+        return false;
+    }
+    for (size_t i = 0; i < streams.count; i += kStreamConfigurationSize) {
+        const int32_t* entry = streams.data.i32 + i;
+        if (entry[0] == HAL_PIXEL_FORMAT_BLOB && entry[1] == kQcfaWidth &&
+                entry[2] == kQcfaHeight &&
+                entry[3] == ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool surfaceMatchesConfig(ANativeWindow* window, int width, int height,
+        android_dataspace dataSpace) {
+    int surfaceWidth = 0;
+    int surfaceHeight = 0;
+    int surfaceDataSpace = 0;
+    return window->query(window, NATIVE_WINDOW_WIDTH, &surfaceWidth) == OK &&
+            window->query(window, NATIVE_WINDOW_HEIGHT, &surfaceHeight) == OK &&
+            window->query(window, NATIVE_WINDOW_DEFAULT_DATASPACE, &surfaceDataSpace) == OK &&
+            surfaceWidth == width && surfaceHeight == height && surfaceDataSpace == dataSpace;
+}
+
 binder::Status createConfiguredSurface(
         OutputStreamInfo& streamInfo, bool isStreamInfoValid,
         const OutputConfiguration &outputConfiguration,
@@ -497,7 +566,8 @@ binder::Status createConfiguredSurface(
         const CameraMetadata &physicalCameraMetadata,
         const std::vector<int32_t> &sensorPixelModesUsed, int64_t dynamicRangeProfile,
         int64_t streamUseCase, int timestampBase, int mirrorMode,
-        int32_t colorSpace, bool respectSurfaceSize, int32_t multiResMode) {
+        int32_t colorSpace, bool respectSurfaceSize, int32_t multiResMode,
+        bool allowVendorQcfaJpeg) {
     // bufferProducer must be non-null
     if ( flagtools::isSurfaceTypeValid(surface) == false ) {
         std::string msg = fmt::sprintf("Camera %s: Surface is NULL", logicalCameraId.c_str());
@@ -579,6 +649,14 @@ binder::Status createConfiguredSurface(
             overriddenSensorPixelModes.end()) {
         // we can use the default stream configuration map
         foundInMaxRes = true;
+    }
+    if (!respectSurfaceSize && allowVendorQcfaJpeg && flexibleConsumer &&
+            format == HAL_PIXEL_FORMAT_BLOB && dataSpace == HAL_DATASPACE_V0_JFIF &&
+            isCupidQcfaJpegSize(logicalCameraId, width, height, physicalCameraMetadata) &&
+            surfaceMatchesConfig(anw, width, height, dataSpace)) {
+        ALOGI("%s: Camera %s: Preserving vendor QCFA JPEG output %dx%d",
+                __FUNCTION__, logicalCameraId.c_str(), width, height);
+        respectSurfaceSize = true;
     }
     // Round dimensions to the nearest dimensions available for this format.
     // Only do the rounding if the client doesn't ask to respect the surface
